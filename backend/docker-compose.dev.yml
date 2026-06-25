@@ -1,0 +1,45 @@
+version: "3.9"
+
+# Uso: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# Diferencias vs producción:
+#   - código montado como volumen (hot reload)
+#   - uvicorn con --reload
+#   - worker con --loglevel=debug
+#   - flower sin auth
+#   - mongo express para inspeccionar BD
+
+services:
+
+  api:
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./app:/app/app
+    environment:
+      APP_ENV: development
+
+  worker:
+    command: celery -A app.workers.celery_app worker --loglevel=debug --concurrency=1
+    volumes:
+      - ./app:/app/app
+
+  beat:
+    volumes:
+      - ./app:/app/app
+
+  mongo-express:
+    image: mongo-express:1.0
+    container_name: netics-mongo-express
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+      ME_CONFIG_BASICAUTH: "false"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - netics-net
+
+  flower:
+    command: celery -A app.workers.celery_app flower --port=5555
