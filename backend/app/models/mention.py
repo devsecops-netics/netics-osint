@@ -1,20 +1,17 @@
 from datetime import datetime
 from enum import Enum
-from typing import Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Optional
+from pydantic import BaseModel, BeforeValidator, Field
 from bson import ObjectId
 
 
-class PyObjectId(str):
-    @classmethod
-    def __get_validators__(cls):
-        yield cls.validate
+def _validate_object_id(v: Any) -> str:
+    if not ObjectId.is_valid(v):
+        raise ValueError(f"ObjectId invalido: {v}")
+    return str(v)
 
-    @classmethod
-    def validate(cls, v):
-        if not ObjectId.is_valid(v):
-            raise ValueError(f"ObjectId invalido: {v}")
-        return str(v)
+
+PyObjectId = Annotated[str, BeforeValidator(_validate_object_id)]
 
 
 class Platform(str, Enum):

@@ -1,0 +1,134 @@
+services:
+
+  # ── Infraestructura ────────────────────────────────────────────────────────
+
+  mongo:
+    image: mongo:7.0
+    container_name: netics-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+      - ./backend/docker/mongo-init.js:/docker-entrypoint-initdb.d/init.js:ro
+    environment:
+      MONGO_INITDB_DATABASE: netics_osint
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: netics-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+  # ── Backend ────────────────────────────────────────────────────────────────
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netics-api
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    env_file: ./backend/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netics-worker
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2 -Q celery
+    env_file: ./backend/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netics-beat
+    command: >
+      celery -A app.workers.celery_app beat
+      --loglevel=info
+      --scheduler celery.beat:PersistentScheduler
+      --schedule /tmp/celerybeat-schedule
+    env_file: ./backend/.env
+    depends_on:
+      - worker
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+  flower:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netics-flower
+    command: celery -A app.workers.celery_app flower --port=5555 --basic_auth=netics:changeme
+    ports:
+      - "5555:5555"
+    env_file: ./backend/.env
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+  # ── Frontend ───────────────────────────────────────────────────────────────
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: netics-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - netics-net
+
+volumes:
+  mongo-data:
+  redis-data:
+
+networks:
+  netics-net:
+    driver: bridge

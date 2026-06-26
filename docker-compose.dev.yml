@@ -1,0 +1,64 @@
+# Uso: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# Diferencias vs producción:
+#   - API y workers montan ./backend/app como volumen (hot reload)
+#   - uvicorn corre con --reload
+#   - Frontend corre con Vite dev server (HMR en :3000) en vez de nginx build
+#   - Celery worker en loglevel=debug
+#   - Flower sin autenticación
+#   - mongo-express en :8081 para inspeccionar la BD
+
+services:
+
+  api:
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./backend/app:/app/app
+    environment:
+      APP_ENV: development
+
+  worker:
+    command: celery -A app.workers.celery_app worker --loglevel=debug --concurrency=1
+    volumes:
+      - ./backend/app:/app/app
+
+  beat:
+    volumes:
+      - ./backend/app:/app/app
+
+  flower:
+    command: celery -A app.workers.celery_app flower --port=5555
+
+  # En dev el frontend corre como Vite dev server con HMR
+  # El proxy /api → api:8000 se configura via VITE_API_TARGET
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: netics-frontend-dev
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/index.html:/app/index.html
+      - ./frontend/public:/app/public
+    environment:
+      VITE_API_TARGET: http://api:8000
+    depends_on:
+      - api
+    networks:
+      - netics-net
+
+  mongo-express:
+    image: mongo-express:1.0
+    container_name: netics-mongo-express
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+      ME_CONFIG_BASICAUTH: "false"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - netics-net
